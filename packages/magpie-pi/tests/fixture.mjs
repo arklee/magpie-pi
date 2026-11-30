@@ -7,6 +7,13 @@ export default async function(input){
   {type:"api",label:"Endpoint and API key",prompts:[{type:"select",key:"endpoint",message:"Endpoint",options:[{label:"Default",value:"default"}]},{type:"text",key:"userId",message:"User ID"}],async authorize(inputs){return {type:"success",metadata:{userId:inputs.userId}}}},
   {type:"api",label:"Session token",prompts:[{type:"password",key:"token",message:"Session token"}],async authorize(inputs){return {type:"success",key:inputs.token}}}
  ],
+ async usage(getAuth){
+  const auth=await getAuth();
+  return {plan:"Pro",user:auth?.metadata?.userId||"fixture-user",balance:"380 credits",windows:[{name:"Monthly credits",used:24,amount:120,limit:500,unit:"credits",display:"120 / 500 credits",resetsAt:Date.now()+3*86400000}]};
+ },
+ async checkin(){
+  return {outcome:"claimed",credit:50,streak:3,message:"Daily bonus"};
+ },
  async loader(getAuth){
   const auth=await getAuth();
   if(!auth?.access&&!auth?.key)return {};

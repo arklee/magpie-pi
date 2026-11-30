@@ -16,8 +16,10 @@ test("first launch creates private config without starting a host",async()=>{
  process.env.MAGPIE_PI_STATE=state;
  try{
   let start:any,command:any;
-  const api={registerCommand(name:string,definition:any){assert.equal(name,"magpie-plugins");command=definition;},registerProvider(){assert.fail("no providers configured")},on(event:string,fn:any){assert.equal(event,"session_start");start=fn}};
+  const commands:Record<string,any>={};
+  const api={registerCommand(name:string,definition:any){commands[name]=definition;if(name==="magpie-plugins")command=definition;},registerProvider(){assert.fail("no providers configured")},on(event:string,fn:any){assert.equal(event,"session_start");start=fn}};
   await extension(api as any);
+  assert.deepEqual(Object.keys(commands).sort(),["magpie-account","magpie-plugins"]);
   assert.equal(typeof command.handler,"function");
   const file=path.join(state,"config.json");
   assert.deepEqual(JSON.parse(await readFile(file,"utf8")),{plugins:[],accounts:{},opencode:{}});
@@ -66,7 +68,7 @@ test("failed plugin initialization leaves manager accessible and notifies on ses
  try{
   await writeFile(path.join(state,"config.json"),JSON.stringify({plugins:[{spec:"broken",target:path.join(state,"missing.mjs")}]}));
   let command:any;const events:Record<string,any>={};
-  await extension({registerCommand(_name:any,c:any){command=c},registerProvider(){assert.fail("broken provider")},on(event:any,fn:any){events[event]=fn}} as any);
+  await extension({registerCommand(name:any,c:any){if(name==="magpie-plugins")command=c},registerProvider(){assert.fail("broken provider")},on(event:any,fn:any){events[event]=fn}} as any);
   assert.equal(typeof command.handler,"function");
   let notice="";
   const ctx={hasUI:true,ui:{notify(text:string){notice=text}}};
@@ -105,9 +107,16 @@ test("embedding API starts the host once and returns working providers",async()=
   const host=await startMagpie({state});
   try{
    assert.deepEqual(host.errors,[]);
+   assert.deepEqual(host.accounts(),[{providerId:"magpie-fixture",name:"Fixture",usage:true,checkin:true}]);
    const provider:any=host.providers[0];
    assert.equal(provider.id,"magpie-fixture");
    await provider.auth.apiKey.login({signal:new AbortController().signal,prompt:async(p:any)=>p.type==="select"?"0":"fixture-code",notify(){}});
+   const usage=await host.usage("magpie-fixture");
+   assert.equal(usage.plan,"Pro");
+   assert.equal(usage.balance,"380 credits");
+   assert.equal(usage.windows[0]?.display,"120 / 500 credits");
+   const checkin=await host.checkin("magpie-fixture");
+   assert.deepEqual({outcome:checkin.outcome,credit:checkin.credit,streak:checkin.streak},{outcome:"claimed",credit:50,streak:3});
    const stream=provider.streamSimple(provider.getModels()[0],normalizeContext({messages:[{role:"user",content:"hello",timestamp:Date.now()}]}),{});
    const result=await stream.result();
    assert.notEqual(result.stopReason,"error",result.errorMessage);

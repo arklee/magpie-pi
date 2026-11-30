@@ -8,10 +8,12 @@
 //   for (const provider of magpie.providers) modelRuntime.registerProvider(provider.id, provider);
 //   ...
 //   await magpie.close();
+import {accountFeatures,noAccountFeatures} from "./accounts.mjs";
 import {bunReady as ready,ensureBun} from "./bun.mjs";
 import {PluginManager} from "./plugins.mjs";
-import {createProviders,defaultState,loadConfig,startBridge} from "./providers.mjs";
+import {createProviders,defaultState,initPlugins,loadConfig,startBridge} from "./providers.mjs";
 
+export {formatCheckin,formatUsage,untilText} from "./accounts.mjs";
 export {PluginManager,parse} from "./plugins.mjs";
 export {BUN_VERSION,MIN_SYSTEM_BUN,findBun,bunDownloadBase,bunMirrors} from "./bun.mjs";
 
@@ -39,20 +41,24 @@ export async function startMagpie(options={}){
  process.env.MAGPIE_PI_EMBEDDED="1";
  const state=options.state||defaultState();
  const none=async()=>{};
+ const empty=(configPath,errors)=>(
+  {state,configPath,providers:[],...noAccountFeatures,errors,close:none}
+ );
  await new PluginManager(state).cleanup();
  let loaded;
  try {loaded=await loadConfig(state);}
- catch(e){return {state,configPath:"",providers:[],errors:[String(e)],close:none};}
+ catch(e){return empty("",[String(e)]);}
  const {config,configPath}=loaded;
- if(config.plugins.length===0)return {state,configPath,providers:[],errors:[],close:none};
+ if(config.plugins.length===0)return empty(configPath,[]);
  let bridge;
  try {bridge=await startBridge(state,options.bun,options.mirror);}
- catch(e){return {state,configPath,providers:[],errors:[String(e)],close:none};}
+ catch(e){return empty(configPath,[String(e)]);}
  const close=()=>bridge.close().then(()=>undefined);
  try {
-  return {state,configPath,providers:await createProviders(bridge,config,state),errors:[],close};
+  const rows=await initPlugins(bridge,config,state);
+  return {state,configPath,providers:await createProviders(bridge,config,state,rows),...accountFeatures(bridge,config,rows),errors:[],close};
  }catch(e){
   await close();
-  return {state,configPath,providers:[],errors:[String(e)],close:none};
+  return empty(configPath,[String(e)]);
  }
 }

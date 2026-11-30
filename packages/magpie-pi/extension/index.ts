@@ -1,14 +1,17 @@
 import path from "node:path";
 import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
+import {accountFeatures,noAccountFeatures,registerAccounts} from "./accounts.mjs";
 import {registerPlugins,PluginManager} from "./plugins.mjs";
-import {createProviders,defaultState,loadConfig,packageRoot,startBridge} from "./providers.mjs";
+import {createProviders,defaultState,initPlugins,loadConfig,packageRoot,startBridge} from "./providers.mjs";
 
 export default async function(pi:ExtensionAPI){
  // A host in this process already runs magpie through the embedding API (embed.mjs): stay inactive
  // so providers are not registered twice and no second plugin host starts.
  if(process.env.MAGPIE_PI_EMBEDDED==="1")return;
  const state=defaultState();
+ let features:ReturnType<typeof accountFeatures>=noAccountFeatures;
  registerPlugins(pi,state);
+ registerAccounts(pi,()=>features);
  await new PluginManager(state).cleanup();
  const {config,configPath}=await loadConfig(state);
  if(config.plugins.length===0){
@@ -22,8 +25,10 @@ export default async function(pi:ExtensionAPI){
   pi.on("session_start",async(_event,ctx)=>{if(ctx.hasUI)ctx.ui.notify(String(e),"error")});
   return;
  }
- pi.on("session_shutdown",async()=>{await bridge.close();});
+ pi.on("session_shutdown",async()=>{features=noAccountFeatures;await bridge.close();});
  try {
-  for(const provider of await createProviders(bridge,config,state))pi.registerProvider(provider as any);
+  const rows=await initPlugins(bridge,config,state);
+  for(const provider of await createProviders(bridge,config,state,rows))pi.registerProvider(provider as any);
+  features=accountFeatures(bridge,config,rows);
  }catch(e){await bridge.close();pi.on("session_start",async(_event,ctx)=>{if(ctx.hasUI)ctx.ui.notify(String(e)+"; use /magpie-plugins to fix the configuration","error")});}
 }

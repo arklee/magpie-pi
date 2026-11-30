@@ -5,16 +5,96 @@ export interface MagpieProvider {
 	[key: string]: unknown;
 }
 
+/** Optional account hooks a community plugin exposes (`auth.usage`, `auth.checkin`). */
+export interface MagpieAccountFeatures {
+	/** Pi provider id (`magpie-<id>`). */
+	providerId: string;
+	name: string;
+	usage: boolean;
+	checkin: boolean;
+}
+
+export interface MagpieUsageWindow {
+	name: string;
+	/** Percent used (0–100, or >100 when overspent); `null` when the plugin did not report a share. */
+	used: number | null;
+	/** ISO-8601 reset timestamp, or `""` when unknown. */
+	resetsAt: string;
+	/** Seconds until reset when reported as a duration (`0` when absent). */
+	resetSecs: number;
+	/** Vendor-formatted summary such as `"120 / 500 credits"`. */
+	display: string;
+	amount: number;
+	limit: number;
+	unit: string;
+	span: number;
+	model: string;
+	models: string[];
+	notModels: string[];
+	family: string;
+	pool: string;
+	aside: boolean;
+	runsOutAt: string;
+	runsOut: number;
+	outlasts: number;
+	credits: boolean;
+	/** Remaining balance of a prepaid wallet with no limit, or `null` when absent. */
+	balance: number | null;
+}
+
+export interface MagpieUsageResets {
+	count: number;
+	until: string;
+	byWindow: boolean;
+	fiveHour: number;
+	weekly: number;
+	team: boolean;
+	each: { until: string; window: "" | "fiveHour" | "weekly" }[];
+}
+
+export interface MagpieAccountUsage {
+	plan: string;
+	until: string;
+	renew: "" | "auto" | "off";
+	balance: string;
+	error: string;
+	user: string;
+	signIn: "" | "expired" | "kept" | "renewed";
+	resets: MagpieUsageResets | null;
+	windows: MagpieUsageWindow[];
+}
+
+export type MagpieCheckinOutcome = "claimed" | "done" | "ineligible" | "inactive" | "captcha" | "failed";
+
+export interface MagpieCheckinResult {
+	outcome: MagpieCheckinOutcome;
+	credit: number;
+	streak: number;
+	message: string;
+	/** ISO-8601 timestamp when the vendor's check-in day turns, or `""` when unknown. */
+	until: string;
+}
+
 export interface MagpieHost {
 	/** State directory in use (MAGPIE_PI_STATE or ~/.local/share/magpie-pi). */
 	state: string;
 	configPath: string;
 	providers: MagpieProvider[];
+	/** Account capabilities (`usage`, `checkin`) of each configured plugin provider. */
+	accounts(): MagpieAccountFeatures[];
+	/** Read account usage for `providerId` (`magpie-<id>`). Callers must verify Pi auth first. */
+	usage(providerId: string, options?: { signal?: AbortSignal }): Promise<MagpieAccountUsage>;
+	/** Run daily check-in for `providerId` (`magpie-<id>`). Callers must verify Pi auth first. */
+	checkin(providerId: string, options?: { signal?: AbortSignal }): Promise<MagpieCheckinResult>;
 	/** Configuration or plugin-host problems; `providers` is empty when there are any. */
 	errors: string[];
 	/** Stop the plugin host. Safe to call more than once. */
 	close(): Promise<void>;
 }
+
+export function untilText(iso: string, secs?: number, now?: number): string;
+export function formatUsage(usage: MagpieAccountUsage, now?: number): string[];
+export function formatCheckin(result: MagpieCheckinResult): string;
 
 /** Also sets MAGPIE_PI_EMBEDDED=1: the Pi extension stays inactive in this process. */
 export function startMagpie(options?: { state?: string; bun?: string; mirror?: string }): Promise<MagpieHost>;

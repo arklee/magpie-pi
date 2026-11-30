@@ -24,6 +24,7 @@ pi
 3. 退出并重新启动 Pi。若多个实例共享状态目录，先全部退出再启动。
 4. 输入 `/login`，选择对应服务并登录。
 5. 输入 `/model`，选择模型后开始使用。
+6. 输入 `/magpie-account`，在插件支持时查看套餐/模型用量、重置时间、积分或完成每日签到。
 
 菜单用 ↑/↓ 选择、Enter 确认、Esc 取消，也支持查看已安装插件、按包名安装和卸载。Pi 原有服务不受影响。
 
@@ -45,7 +46,7 @@ pi
 ```js
 import {prepareBun, startMagpie, PluginManager} from "magpie-pi/embed";
 
-const magpie = await startMagpie(); // {providers, errors, close}
+const magpie = await startMagpie(); // {providers, accounts, usage, checkin, errors, close}
 for (const provider of magpie.providers) modelRuntime.registerProvider(provider.id, provider);
 // 用 PluginManager 安装或卸载插件后，close() 再重新启动即可生效。
 await magpie.close();

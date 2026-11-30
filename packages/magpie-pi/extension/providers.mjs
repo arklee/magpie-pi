@@ -40,13 +40,22 @@ export async function startBridge(state,bun=undefined,mirror=undefined){
 }
 
 /**
- * Initialize the configured plugins and return Pi provider definitions (`registerProvider` input).
+ * Initialize the configured plugins and return the host's provider rows.
  * Throws on plugin initialization errors; the caller closes the bridge.
  */
-export async function createProviders(bridge,config,state){
+export async function initPlugins(bridge,config,state){
  const initialized=await bridge.call("init",{plugins:config.plugins,config:config.opencode || {},authPath:path.join(state,"plugin-auth.json"),directory:state});
  for(const p of initialized.plugins)if(p.error)throw new Error(p.error);
- const rows=await bridge.call("providers");
+ return bridge.call("providers");
+}
+
+/**
+ * Return Pi provider definitions (`registerProvider` input) for the host's provider rows, initializing
+ * the configured plugins first unless `rows` (from initPlugins) is given.
+ * Throws on plugin initialization errors; the caller closes the bridge.
+ */
+export async function createProviders(bridge,config,state,rows=undefined){
+ rows ??= await initPlugins(bridge,config,state);
  const completions=openAICompletionsApi();
  const anthropic=anthropicMessagesApi();
  return rows.map(initial=>{

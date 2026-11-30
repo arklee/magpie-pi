@@ -24,6 +24,7 @@ The package includes a prebuilt supervisor. The first plugin installation or sta
 3. Exit and restart Pi. If multiple instances share the state directory, exit all of them before restarting.
 4. Enter `/login` and select the service.
 5. Enter `/model` to select a model and start chatting.
+6. Enter `/magpie-account` to view plan/quota usage, reset times, credits, or run daily check-in when supported by the plugin.
 
 Use ↑/↓ to navigate, Enter to confirm, and Esc to cancel. The menu also supports viewing installed plugins, installing by package name, and uninstalling. Pi's built-in providers remain available.
 
@@ -45,7 +46,7 @@ Hosts that run Pi through its SDK with one shared model runtime for many session
 ```js
 import {prepareBun, startMagpie, PluginManager} from "magpie-pi/embed";
 
-const magpie = await startMagpie(); // {providers, errors, close}
+const magpie = await startMagpie(); // {providers, accounts, usage, checkin, errors, close}
 for (const provider of magpie.providers) modelRuntime.registerProvider(provider.id, provider);
 // After installing or removing plugins with PluginManager, close() and start again to apply them.
 await magpie.close();
