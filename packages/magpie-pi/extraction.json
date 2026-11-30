@@ -1,12 +1,12 @@
 {
   "repository": "https://github.com/yetone/magpie",
-  "commit": "e6f4af3f9a25d0b18d36d8224fb861c8ab254ea8",
+  "commit": "81ae66a98f38495e08c8419c81858bc5e67b0535",
   "patches": [],
   "files": [
     {
       "source": "internal/plugin/host.js",
       "path": "vendor/host.js",
-      "sha256": "962fccd89469eaf5749e5e1b742ee81a03ded84820c055ffcf3b5747abe7fac9"
+      "sha256": "42f6cb2cac818b5bb396f4052a17b45845db6d6d470c1b680f6a05444724d2aa"
     },
     {
       "source": "LICENSE",

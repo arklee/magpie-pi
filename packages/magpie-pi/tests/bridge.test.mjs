@@ -10,16 +10,21 @@ test("real Go/Bun host: login, discovery, streaming, tools, abort, persistence",
  const state=await mkdtemp(path.join(os.tmpdir(),"magpie-pi-"));
  const start=async()=>{
   const b=new Bridge(path.join(root,"bin/magpie-pi"),path.join(root,"vendor/host.js"),state);
-  const init=await b.call("init",{authPath:path.join(state,"plugin-auth.json"),directory:state,plugins:[{spec:"fixture",target:path.join(root,"tests/fixture.mjs")}]});
-  assert.equal(init.plugins[0].error,undefined);
-  return b;
+  try{
+   const init=await b.call("init",{authPath:path.join(state,"plugin-auth.json"),directory:state,plugins:[{spec:"fixture",target:path.join(root,"tests/fixture.mjs")}]});
+   assert.equal(init.plugins[0].error,undefined);
+   return b;
+  }catch(e){await b.close();throw e;}
  };
- let b=await start();
+ let b;
  try{
+  b=await start();
   let rows=await b.call("providers");assert.equal(rows[0].id,"fixture");
+  assert.equal(rows[0].methods[1].keyAsked,undefined);
+  assert.equal(rows[0].methods[2].keyAsked,true);
   const login=await b.call("authorize",{provider:"fixture",method:0});
   assert.equal((await b.call("callback",{session:login.session,code:"fixture-code"})).ok,true);
-  rows=await b.call("providers");assert.equal(rows[0].signedIn,true);assert.equal(rows[0].models[0].id,"chat");
+  rows=await b.call("providers");assert.equal(rows[0].signedIn,true);assert.equal(rows[0].models[0].id,"chat");assert.equal(rows[0].models[0].tag,"fast");
   const f=b.fetch("fixture",undefined,"@ai-sdk/openai-compatible","chat");
   for(const content of ["hello","tool"]){
    const r=await f("https://fixture.invalid/v1/chat/completions",{method:"POST",body:JSON.stringify({messages:[{role:"user",content}]})});
@@ -37,8 +42,18 @@ test("real Go/Bun host: login, discovery, streaming, tools, abort, persistence",
   ctl.abort();await assert.rejects(waiting);
   assert.equal((await b.call("providers"))[0].signedIn,true);
   assert.equal((await stat(path.join(state,"plugin-auth.json"))).mode&0o777,0o600);
-  b.close();
-  await new Promise(r=>b.child.once("exit",r));
+  await b.close();
   b=await start();assert.equal((await b.call("providers"))[0].signedIn,true);
- }finally{b.close();await new Promise(r=>b.child.once("exit",r));await rm(state,{recursive:true,force:true});}
+ }finally{await b?.close();await rm(state,{recursive:true,force:true});}
+});
+
+test("oversized RPC answer fails only that call without killing the host",async()=>{
+ const state=await mkdtemp(path.join(os.tmpdir(),"magpie-pi-linemax-"));
+ const b=new Bridge(path.join(root,"bin/magpie-pi"),path.join(root,"vendor/host.js"),state);
+ try{
+  const init=await b.call("init",{authPath:path.join(state,"plugin-auth.json"),directory:state,lineMax:512,plugins:[{spec:"fixture",target:path.join(root,"tests/fixture.mjs")}]});
+  assert.equal(init.plugins[0].error,undefined);
+  await assert.rejects(()=>b.call("providers"),/longer than the 512 bytes/);
+  assert.deepEqual(await b.call("validate",{provider:"fixture",method:0,key:"workspace",value:"fixture-code"}),{error:null});
+ }finally{await b.close();await rm(state,{recursive:true,force:true});}
 });

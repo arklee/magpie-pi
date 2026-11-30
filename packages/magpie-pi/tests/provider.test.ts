@@ -123,3 +123,54 @@ test("the Pi extension stays inactive in a process that embeds magpie",async()=>
   await extension({registerCommand(){assert.fail("no command")},registerProvider(){assert.fail("no provider")},on(){assert.fail("no handlers")}} as any);
  }finally{if(previous===undefined)delete process.env.MAGPIE_PI_EMBEDDED;else process.env.MAGPIE_PI_EMBEDDED=previous;}
 });
+
+test("API sign-in keeps separate API key prompt for non-secret prompts and skips it for password prompts",async()=>{
+ const state=await mkdtemp(path.join(os.tmpdir(),"magpie-api-prompts-"));
+ const previous=process.env.MAGPIE_PI_STATE;
+ process.env.MAGPIE_PI_STATE=state;
+ let provider:any,shutdown:any;
+ try{
+  await writeFile(path.join(state,"config.json"),JSON.stringify({plugins:[{spec:"fixture",target:path.resolve("tests/fixture.mjs")}]}));
+  await extension({registerCommand(){},registerProvider(p:any){provider=p},on(_e:any,f:any){shutdown=f}} as any);
+
+  const askedNonSecret:string[]=[];
+  await provider.auth.apiKey.login({
+   signal:new AbortController().signal,
+   notify(){},
+   prompt:async(p:any)=>{
+    askedNonSecret.push(p.message);
+    if(p.message==="Sign-in method")return "1";
+    if(p.message==="Endpoint")return "default";
+    if(p.message==="User ID")return "u-42";
+    if(p.message==="API key")return "sk-separate";
+    throw new Error("unexpected prompt: "+p.message);
+   }
+  });
+  assert.deepEqual(askedNonSecret,["Sign-in method","Endpoint","User ID","API key"]);
+
+  const askedSecret:string[]=[];
+  await provider.auth.apiKey.login({
+   signal:new AbortController().signal,
+   notify(){},
+   prompt:async(p:any)=>{
+    askedSecret.push(p.message);
+    if(p.message==="Sign-in method")return "2";
+    if(p.message==="Session token")return "tok-inline";
+    throw new Error("unexpected prompt: "+p.message);
+   }
+  });
+  assert.deepEqual(askedSecret,["Sign-in method","Session token"]);
+
+  const stored=JSON.parse(await readFile(path.join(state,"plugin-auth.json"),"utf8"));
+  const accounts=Object.values(stored) as any[];
+  assert.deepEqual(accounts.map(a=>({key:a.key,metadata:a.metadata})),[
+   {key:"sk-separate",metadata:{endpoint:"default",userId:"u-42"}},
+   {key:"tok-inline",metadata:undefined}
+  ]);
+ }finally{
+  await shutdown?.();
+  if(previous===undefined)delete process.env.MAGPIE_PI_STATE;else process.env.MAGPIE_PI_STATE=previous;
+  await new Promise(r=>setTimeout(r,100));
+  await rm(state,{recursive:true,force:true});
+ }
+});

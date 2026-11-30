@@ -1,9 +1,15 @@
-export default async function(){
+export default async function(input){
+ input.magpie.tag("fixture",{chat:"live"});
  return {
- config(c){c.provider.fixture={name:"Fixture",npm:"@ai-sdk/openai-compatible",api:"https://fixture.invalid/v1",models:{chat:{name:"Chat",limit:{context:8192,output:1024}}}}},
- auth:{provider:"fixture",methods:[{type:"oauth",label:"Fixture login",prompts:[{type:"text",key:"workspace",message:"Workspace",validate(v){return v==="fixture-code"?undefined:"Use fixture-code"}}],async authorize(){return {url:"https://fixture.invalid/login",method:"code",async callback(code){return code==="fixture-code"?{type:"success",access:"fixture-access",refresh:"fixture-refresh",expires:Date.now()+3600000}:{type:"failed"}}}}}],
+ config(c){c.provider.fixture={name:"Fixture",npm:"@ai-sdk/openai-compatible",api:"https://fixture.invalid/v1",models:{chat:{name:"Chat",tag:"fast",limit:{context:8192,output:1024}}}}},
+ auth:{provider:"fixture",methods:[
+  {type:"oauth",label:"Fixture login",prompts:[{type:"text",key:"workspace",message:"Workspace",validate(v){return v==="fixture-code"?undefined:"Use fixture-code"}}],async authorize(){return {url:"https://fixture.invalid/login",method:"code",async callback(code){return code==="fixture-code"?{type:"success",access:"fixture-access",refresh:"fixture-refresh",expires:Date.now()+3600000}:{type:"failed"}}}}},
+  {type:"api",label:"Endpoint and API key",prompts:[{type:"select",key:"endpoint",message:"Endpoint",options:[{label:"Default",value:"default"}]},{type:"text",key:"userId",message:"User ID"}],async authorize(inputs){return {type:"success",metadata:{userId:inputs.userId}}}},
+  {type:"api",label:"Session token",prompts:[{type:"password",key:"token",message:"Session token"}],async authorize(inputs){return {type:"success",key:inputs.token}}}
+ ],
  async loader(getAuth){
-  if(!(await getAuth())?.access)return {};
+  const auth=await getAuth();
+  if(!auth?.access&&!auth?.key)return {};
   return {apiKey:"fixture",async fetch(url,init){
    const request=JSON.parse(init.body);
    if(request.messages?.some(m=>m.content==="wait"))return new Promise((resolve,reject)=>init.signal.addEventListener("abort",()=>reject(new Error("aborted")),{once:true}));
