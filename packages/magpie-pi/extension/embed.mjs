@@ -76,3 +76,5 @@ export async function startMagpie(options={}){
   return empty(configPath,[String(e)]);
  }
 }
+
+export {remaining} from "./remaining.mjs";

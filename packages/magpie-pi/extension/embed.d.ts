@@ -149,3 +149,13 @@ export class PluginManager {
 
 /** Validate a community package name with an optional exact version (aliases: cursor, workbuddy). */
 export function parse(input: string): { name: string; version?: string };
+
+export interface MagpieRemaining {
+ fraction: number | null;
+ balance: number | null;
+ unit: string;
+ onCredits: boolean;
+ exhausted: boolean;
+}
+/** Remaining allowance in non-aside windows that count modelId. */
+export function remaining(usage: MagpieAccountUsage, modelId: string): MagpieRemaining;
