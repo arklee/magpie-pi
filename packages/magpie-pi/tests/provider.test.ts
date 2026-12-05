@@ -90,6 +90,10 @@ test("embedding API starts the host once and returns working providers",async()=
   const empty=await startMagpie({state:path.join(root,"empty")});
   assert.deepEqual([empty.providers,empty.errors],[[],[]]);
   assert.deepEqual(JSON.parse(await readFile(path.join(root,"empty","config.json"),"utf8")).plugins,[]);
+  assert.equal(empty.multiAccount,true);
+  assert.deepEqual(await empty.listProviders(),[]);
+  assert.throws(()=>empty.accountProvider("magpie-fixture@work"),/not running/);
+  await assert.rejects(()=>empty.signOut("magpie-fixture"),/not running/);
   await empty.close();
 
   const badState=path.join(root,"bad");
@@ -111,6 +115,20 @@ test("embedding API starts the host once and returns working providers",async()=
    const provider:any=host.providers[0];
    assert.equal(provider.id,"magpie-fixture");
    await provider.auth.apiKey.login({signal:new AbortController().signal,prompt:async(p:any)=>p.type==="select"?"0":"fixture-code",notify(){}});
+   assert.equal(host.multiAccount,true);
+   for(const id of ["magpie-missing@work","magpie-fixture@BAD","magpie-fixture@","magpie-fixture@toolong12345678901","magpie-fixture"])
+    assert.throws(()=>host.accountProvider(id));
+   const extra:any=host.accountProvider("magpie-fixture@work");
+   assert.equal(await extra.auth.apiKey.resolve({}),undefined);
+   await extra.auth.apiKey.login({signal:new AbortController().signal,prompt:async(p:any)=>p.type==="select"?"2":"extra-session-token",notify(){}});
+   assert.deepEqual(await extra.auth.apiKey.resolve({}),{auth:{apiKey:"plugin-owned"}});
+   const current=await host.listProviders();
+   assert.deepEqual(current.map(p=>p.id),["magpie-fixture","magpie-fixture@work"]);
+   assert.deepEqual(host.accounts().map(p=>p.providerId),current.map(p=>p.id));
+   assert.equal((await host.usage(extra.id)).plan,"Pro");
+   assert.equal((await host.checkin(extra.id)).outcome,"claimed");
+   await host.signOut(extra.id);
+   assert.deepEqual((await host.listProviders()).map(p=>p.id),["magpie-fixture"]);
    const usage=await host.usage("magpie-fixture");
    assert.equal(usage.plan,"Pro");
    assert.equal(usage.balance,"380 credits");
@@ -121,6 +139,17 @@ test("embedding API starts the host once and returns working providers",async()=
    const result=await stream.result();
    assert.notEqual(result.stopReason,"error",result.errorMessage);
   }finally{await host.close();}
+  const singleState=path.join(root,"single");
+  await import("node:fs/promises").then(fs=>fs.mkdir(singleState));
+  const singlePlugin=path.join(singleState,"single.mjs");
+  await writeFile(singlePlugin,`import fixture from ${JSON.stringify(new URL("./fixture.mjs",import.meta.url).href)}; export default async input=>{const p=await fixture(input);p.auth.single=true;return p}`);
+  await writeFile(path.join(singleState,"config.json"),JSON.stringify({plugins:[{spec:"single-fixture",target:singlePlugin}]}));
+  const singleHost=await startMagpie({state:singleState});
+  try {
+   assert.deepEqual(singleHost.errors,[]);
+   assert.equal(singleHost.providers[0].magpie.multiAccount,false);
+   assert.throws(()=>singleHost.accountProvider("magpie-fixture@work"),/single account/);
+  }finally{await singleHost.close();}
   assert.equal(process.env.MAGPIE_PI_EMBEDDED,"1");
  }finally{delete process.env.MAGPIE_PI_EMBEDDED;await new Promise(r=>setTimeout(r,100));await rm(root,{recursive:true,force:true})}
 });
@@ -173,7 +202,6 @@ test("API sign-in keeps separate API key prompt for non-secret prompts and skips
   const stored=JSON.parse(await readFile(path.join(state,"plugin-auth.json"),"utf8"));
   const accounts=Object.values(stored) as any[];
   assert.deepEqual(accounts.map(a=>({key:a.key,metadata:a.metadata})),[
-   {key:"sk-separate",metadata:{endpoint:"default",userId:"u-42"}},
    {key:"tok-inline",metadata:undefined}
   ]);
  }finally{
@@ -182,4 +210,57 @@ test("API sign-in keeps separate API key prompt for non-secret prompts and skips
   await new Promise(r=>setTimeout(r,100));
   await rm(state,{recursive:true,force:true});
  }
+});
+
+
+test("providers pin auth and fetch, filter account models and refresh their own account",async()=>{
+ const {createProviders}=await import("../extension/providers.mjs");
+ const model=(id:string)=>({id,npm:"@ai-sdk/openai-compatible",url:"https://fixture.invalid/v1"});
+ let row:any={id:"x",name:"X",single:false,signedIn:true,methods:[{type:"api",label:"Key"}],models:[model("a"),model("b")],accounts:[{key:"x#work",hint:"work",models:["b"]},{key:"x#all",accountId:"All"}]};
+ const calls:any[]=[];
+ const bridge={call:async(method:string,params:any)=>{
+  calls.push({method,params});
+  if(method==="providers")return [row];
+  if(method==="apiKey"){row={...row,accounts:[...row.accounts.filter((a:any)=>a.key!==params.account),{key:params.account,accountId:"New"}]};return {ok:true}}
+  return {};
+ },fetch:(...args:any[])=>{calls.push({method:"fetch",args});return async()=>new Response("data: [DONE]\n\n",{headers:{"content-type":"text/event-stream"}})}};
+ const providers=await createProviders(bridge,{accounts:{x:"x#work"}},"unused",[row,{...row,id:"single",single:true,accounts:[]}]);
+ const [base,extra,all,single]=providers;
+ assert.deepEqual(providers.map(p=>p.id),["magpie-x","magpie-x@work","magpie-x@all","magpie-single"]);
+ assert.equal(single.magpie.multiAccount,false);
+ assert.deepEqual(base.magpie,{base:"magpie-x",account:"x",label:"",multiAccount:true});
+ assert.equal(await base.auth.apiKey.resolve({credential:{key:"plugin-owned"}}),undefined);
+ assert.deepEqual(await extra.auth.apiKey.resolve({}),{auth:{apiKey:"plugin-owned"}});
+ assert.deepEqual(extra.getModels().map(m=>[m.id,m.provider]),[["b","magpie-x@work"]]);
+ assert.deepEqual(all.getModels().map(m=>m.id),["a","b"]);
+ await base.auth.apiKey.login({prompt:async(p:any)=>p.type==="select"?"0":"secret",notify(){}});
+ assert.equal(calls.find(c=>c.method==="apiKey").params.account,"x");
+ assert.deepEqual(await base.auth.apiKey.resolve({credential:{key:"plugin-owned"}}),{auth:{apiKey:"plugin-owned"}});
+ assert.equal(await base.auth.apiKey.resolve({}),undefined);
+ await extra.streamSimple(extra.getModels()[0],normalizeContext({messages:[]}),{}).result();
+ assert.deepEqual(calls.find(c=>c.method==="fetch").args,["x","x#work","@ai-sdk/openai-compatible","b"]);
+ row={...row,accounts:[{key:"x#work",accountId:"Changed",models:["a"]}]};
+ await extra.refreshModels({allowNetwork:true,publish:async({update}:any)=>update()});
+ assert.equal(extra.magpie.label,"Changed");
+ assert.deepEqual(extra.getModels().map(m=>m.id),["a"]);
+ row={...row,accounts:[]};
+ await extra.refreshModels({allowNetwork:true,publish:async({update}:any)=>update()});
+ assert.equal(await extra.auth.apiKey.resolve({}),undefined);
+});
+
+test("extra OAuth sign-in pins authorize to its slot",async()=>{
+ const {createProviders}=await import("../extension/providers.mjs");
+ const row={id:"x",methods:[{type:"oauth",label:"OAuth"}],models:[],accounts:[{key:"x#work"}]};
+ const calls:any[]=[];
+ const bridge={call:async(method:string,params:any)=>{
+  calls.push({method,params});
+  if(method==="providers")return [row];
+  if(method==="authorize")return {ok:true,session:42,method:"code"};
+  if(method==="callback")return {ok:true};
+  return {};
+ }};
+ const [,extra]=await createProviders(bridge,{},"unused",[row]);
+ assert.deepEqual(await extra.auth.apiKey.login({prompt:async(p:any)=>p.type==="select"?"0":"code",notify(){}}),{type:"api_key",key:"plugin-owned"});
+ assert.deepEqual(calls.find(c=>c.method==="authorize").params,{provider:"x",account:"x#work",method:0,inputs:{}});
+ assert.deepEqual(calls.find(c=>c.method==="callback").params,{session:42,code:"code"});
 });

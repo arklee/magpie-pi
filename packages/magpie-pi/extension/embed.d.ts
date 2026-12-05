@@ -2,12 +2,13 @@
 export interface MagpieProvider {
 	id: string;
 	name: string;
+	magpie: { base: string; account: string; label: string; multiAccount: boolean };
 	[key: string]: unknown;
 }
 
 /** Optional account hooks a community plugin exposes (`auth.usage`, `auth.checkin`). */
 export interface MagpieAccountFeatures {
-	/** Pi provider id (`magpie-<id>`). */
+	/** Pi provider id (`magpie-<id>` or `magpie-<id>@<slot>`). */
 	providerId: string;
 	name: string;
 	usage: boolean;
@@ -80,11 +81,18 @@ export interface MagpieHost {
 	state: string;
 	configPath: string;
 	providers: MagpieProvider[];
+	multiAccount: true;
+	/** Re-read host accounts and models. Register returned definitions and remove stale providers. */
+	listProviders(): Promise<MagpieProvider[]>;
+	/** Build an extra provider (magpie-<id>@<slot>) before login; slot is [a-z0-9]{1,16}. */
+	accountProvider(providerId: string): MagpieProvider;
+	/** Delete this provider's host credential. Re-sync providers afterwards. */
+	signOut(providerId: string): Promise<unknown>;
 	/** Account capabilities (`usage`, `checkin`) of each configured plugin provider. */
 	accounts(): MagpieAccountFeatures[];
-	/** Read account usage for `providerId` (`magpie-<id>`). Callers must verify Pi auth first. */
+	/** Read account usage for `providerId` (`magpie-<id>` or `magpie-<id>@<slot>`). Base providers require Pi auth; extras use host credentials. */
 	usage(providerId: string, options?: { signal?: AbortSignal }): Promise<MagpieAccountUsage>;
-	/** Run daily check-in for `providerId` (`magpie-<id>`). Callers must verify Pi auth first. */
+	/** Run daily check-in for `providerId` (`magpie-<id>` or `magpie-<id>@<slot>`). Base providers require Pi auth; extras use host credentials. */
 	checkin(providerId: string, options?: { signal?: AbortSignal }): Promise<MagpieCheckinResult>;
 	/** Configuration or plugin-host problems; `providers` is empty when there are any. */
 	errors: string[];

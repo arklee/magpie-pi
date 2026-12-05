@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {accountFeatures,accountMenu,formatCheckin,formatUsage,noAccountFeatures,registerAccounts,untilText} from "../extension/accounts.mjs";
+import {accountEntries,providerTarget,accountFeatures,accountMenu,formatCheckin,formatUsage,noAccountFeatures,registerAccounts,untilText} from "../extension/accounts.mjs";
 
 test("accountFeatures forwards usage and checkin for configured plugin accounts",async()=>{
  const calls=[];
@@ -16,8 +16,8 @@ test("accountFeatures forwards usage and checkin for configured plugin accounts"
  await features.usage("magpie-workbuddy");
  await features.checkin("magpie-workbuddy");
  assert.deepEqual(calls,[
-  {method:"usage",params:{provider:"workbuddy",account:"workbuddy#2"},aborted:false},
-  {method:"checkin",params:{provider:"workbuddy",account:"workbuddy#2"},aborted:false},
+  {method:"usage",params:{provider:"workbuddy",account:"workbuddy"},aborted:false},
+  {method:"checkin",params:{provider:"workbuddy",account:"workbuddy"},aborted:false},
  ]);
  await assert.rejects(()=>features.usage("magpie-missing"),/Unknown magpie provider/);
  await assert.rejects(()=>features.usage("magpie-plain"),/doesn't report its usage/);
@@ -66,14 +66,40 @@ test("accountMenu respects Pi auth status, cancellation and check-in confirmatio
  await accountMenu(features,{hasUI:true,modelRegistry,ui:{select:async()=>undefined,notify:m=>notes.push(m)}});
  assert.equal(notes.length,0);
 
- await accountMenu(features,{hasUI:true,modelRegistry,ui:{select:async(_t,o)=>{assert.deepEqual(o,["Alpha","Beta"]);return "Beta"},confirm:async()=>false,notify:m=>notes.push(m)}});
+ await accountMenu(features,{hasUI:true,modelRegistry,ui:{select:async(_t,o)=>{assert.deepEqual(o,["Alpha (magpie-a)","Beta (magpie-b)"]);return "Beta (magpie-b)"},confirm:async()=>false,notify:m=>notes.push(m)}});
  assert.equal(checkedIn,0);
  assert.match(notes.pop(),/Plan: magpie-b/);
 
  let registered;
  registerAccounts({registerCommand:(n,d)=>{registered={n,d}}},()=>features);
  assert.equal(registered.n,"magpie-account");
- await registered.d.handler("",{hasUI:true,modelRegistry,ui:{select:async()=>"Beta",confirm:async()=>true,notify:m=>notes.push(m)}});
+ await registered.d.handler("",{hasUI:true,modelRegistry,ui:{select:async()=>"Beta (magpie-b)",confirm:async()=>true,notify:m=>notes.push(m)}});
  assert.equal(checkedIn,1);
  assert.match(notes.pop(),/Checked in \(\+10 credits/);
+});
+
+
+test("account id mapping, slot validation and exact account hooks",async()=>{
+ const rows=[{id:"x",name:"X",usage:true,checkin:true,accounts:[{key:"x#abc12"},{key:"x#INVALID"},{key:"other#abc"}]},{id:"single",single:true}];
+ assert.deepEqual(accountEntries(rows).map(e=>e.account),["x","x#abc12","single"]);
+ for(const slot of ["a","0123456789abcdef"])
+  assert.equal(providerTarget(rows,"magpie-x@"+slot).account,"x#"+slot);
+ for(const slot of ["","A","a-b","a#b","a@b","0123456789abcdefg"])
+  assert.throws(()=>providerTarget(rows,"magpie-x@"+slot),/Invalid/);
+ assert.throws(()=>providerTarget(rows,"magpie-missing@a"),/Unknown/);
+ assert.equal(providerTarget(rows,"magpie-single@a").account,"single#a");
+ const calls=[];
+ const features=accountFeatures({call:async(...args)=>calls.push(args)},{accounts:{x:"x#ignored"}},rows);
+ assert.deepEqual(features.accounts().map(a=>a.providerId),["magpie-x","magpie-x@abc12","magpie-single"]);
+ await features.usage("magpie-x@abc12");
+ await features.checkin("magpie-x@abc12");
+ await features.signOut("magpie-x@abc12");
+ assert.deepEqual(calls.map(([method,target])=>({method,...target})),[
+  {method:"usage",provider:"x",account:"x#abc12"},
+  {method:"checkin",provider:"x",account:"x#abc12"},
+  {method:"signOut",provider:"x",account:"x#abc12"},
+ ]);
+ assert.deepEqual(await noAccountFeatures.listProviders(),[]);
+ assert.throws(()=>noAccountFeatures.accountProvider("magpie-x@a"),/not running/);
+ await assert.rejects(()=>noAccountFeatures.signOut("magpie-x"),/not running/);
 });

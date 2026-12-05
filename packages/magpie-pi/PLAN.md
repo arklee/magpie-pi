@@ -21,7 +21,7 @@ Remaining scope (not advertised as implemented):
 - Real vendor login/requests and full community-plugin compatibility matrix.
 - Anthropic fixture integration, Responses/Gemini support, accurate pricing.
 - Built-in subscription extraction, GUI/migrations, routing/quotas/rotation.
-- Plugin credential deletion (Pi logout now disables resolution through its stored marker); subprocess-tree containment.
+- Subprocess-tree containment.
 - Real Pi interactive TUI smoke test.
 
 Review fixes: terminal bridge errors reject future requests; cancellation cleans pending state; Pi auth resolution requires the saved marker; ambiguous @ai-sdk/openai models are excluded. npm run typecheck checks the extension against installed Pi types without a provider-wide cast (skipLibCheck; bridge JS not strictly checked).
@@ -73,3 +73,7 @@ Release validation of 0.1.0:
   cross-build and npm pack dry-run passed. macOS test fixture now canonicalizes its
   temporary state path; production symlink checks are unchanged.
 - CI configuration has not yet run on GitHub. Live vendor/TUI coverage is unchanged.
+
+## Multi-account embedding (0.4.0)
+
+Base and extra host accounts now have independent Pi providers, pinned request/auth/account hooks, and per-account model lists. Embedders can create slots, re-list providers and delete individual host credentials. The unmodified host exposes `single`; absent flags default to multi-account support. Pi logout disables base providers through the saved marker; extras follow host credentials, so use embed `signOut` to delete them. Fixture and mocked coverage do not establish real vendor compatibility.

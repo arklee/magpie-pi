@@ -8,10 +8,10 @@
 //   for (const provider of magpie.providers) modelRuntime.registerProvider(provider.id, provider);
 //   ...
 //   await magpie.close();
-import {accountFeatures,noAccountFeatures} from "./accounts.mjs";
+import {accountFeatures,noAccountFeatures,providerTarget} from "./accounts.mjs";
 import {bunReady as ready,ensureBun} from "./bun.mjs";
 import {PluginManager} from "./plugins.mjs";
-import {createProviders,defaultState,initPlugins,loadConfig,startBridge} from "./providers.mjs";
+import {createAccountProvider,createProviders,defaultState,initPlugins,loadConfig,startBridge} from "./providers.mjs";
 
 export {formatCheckin,formatUsage,untilText} from "./accounts.mjs";
 export {PluginManager,parse} from "./plugins.mjs";
@@ -34,7 +34,7 @@ export {defaultState} from "./providers.mjs";
  * `errors` (with no providers) so the embedder keeps working; `close()` is always safe to call.
  *
  * @param {{state?: string, bun?: string, mirror?: string}} [options] The bun option overrides the downloaded Bun executable.
- * @returns {Promise<{state: string, configPath: string, providers: any[], errors: string[], close: () => Promise<void>}>}
+ * @returns {Promise<import("./embed.d.ts").MagpieHost>}
  */
 export async function startMagpie(options={}){
  // The Pi extension, if also installed (any source), stays inactive in this process.
@@ -55,8 +55,22 @@ export async function startMagpie(options={}){
  catch(e){return empty(configPath,[String(e)]);}
  const close=()=>bridge.close().then(()=>undefined);
  try {
-  const rows=await initPlugins(bridge,config,state);
-  return {state,configPath,providers:await createProviders(bridge,config,state,rows),...accountFeatures(bridge,config,rows),errors:[],close};
+  let rows=await initPlugins(bridge,config,state);
+  return {state,configPath,providers:await createProviders(bridge,config,state,rows),multiAccount:true,
+   usage:(id,options)=>accountFeatures(bridge,config,rows).usage(id,options),
+   checkin:(id,options)=>accountFeatures(bridge,config,rows).checkin(id,options),
+   signOut:id=>accountFeatures(bridge,config,rows).signOut(id),
+   accounts:()=>accountFeatures(bridge,config,rows).accounts(),
+   accountProvider:providerId=>{
+    const {row,account}=providerTarget(rows,providerId);
+    if(row.single===true)throw new Error("This plugin supports only a single account");
+    if(account===row.id)throw new Error("An extra account provider id is required");
+    return createAccountProvider(bridge,row,account);
+   },
+   listProviders:async()=>{
+    rows=await bridge.call("providers");
+    return createProviders(bridge,config,state,rows);
+   },errors:[],close};
  }catch(e){
   await close();
   return empty(configPath,[String(e)]);

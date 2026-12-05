@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 // The Pi extension loader exposes the compat entry, not the per-API subpaths.
 import {openAICompletionsApi,anthropicMessagesApi} from "@earendil-works/pi-ai/compat";
+import {accountEntries} from "./accounts.mjs";
 import {Bridge} from "./bridge.mjs";
 import {ensureBun} from "./bun.mjs";
 import {supervisorPath} from "./platform.mjs";
@@ -56,12 +57,18 @@ export async function initPlugins(bridge,config,state){
  */
 export async function createProviders(bridge,config,state,rows=undefined){
  rows ??= await initPlugins(bridge,config,state);
+ return accountEntries(rows).map(({row,account})=>createAccountProvider(bridge,row,account));
+}
+
+/** Build a provider pinned to one validated host account key. */
+export function createAccountProvider(bridge,initial,account){
  const completions=openAICompletionsApi();
  const anthropic=anthropicMessagesApi();
- return rows.map(initial=>{
   let row=initial;
-  const id="magpie-"+row.id;
-  const models=()=>row.models.filter(m=>["@ai-sdk/openai-compatible","@ai-sdk/anthropic"].includes(m.npm)).map(m=>({
+  const id="magpie-"+account.replace("#","@");
+  const own=()=>row.accounts?.find(a=>a.key===account);
+  const extra=account!==row.id;
+  const models=()=>row.models.filter(m=>(!extra||own()?.models===undefined||own().models.includes(m.id))&&["@ai-sdk/openai-compatible","@ai-sdk/anthropic"].includes(m.npm)).map(m=>({
    type:"chat",id:m.id,name:m.name||m.id,provider:id,
    api:m.npm==="@ai-sdk/anthropic"?"anthropic-messages":"openai-completions",
    baseUrl:m.url||row.api,reasoning:m.reasoning,input:m.image?["text","image"]:["text"],
@@ -70,12 +77,13 @@ export async function createProviders(bridge,config,state,rows=undefined){
   const stream=simple=>(model,context,options={})=>{
    const m=row.models.find(m=>m.id===model.id);
    const api=model.api==="anthropic-messages"?anthropic:completions;
-   return api[simple?"streamSimple":"stream"]({...model,id:m.apiId||model.id},context,{...options,apiKey:"plugin-owned",fetch:bridge.fetch(row.id,config.accounts?.[row.id],m.npm,m.id)});
+   return api[simple?"streamSimple":"stream"]({...model,id:m.apiId||model.id},context,{...options,apiKey:"plugin-owned",fetch:bridge.fetch(row.id,account,m.npm,m.id)});
   };
   return {
    id,name:row.name||row.id,
+   get magpie(){return {base:"magpie-"+row.id,account,label:own()?.accountId||own()?.hint||"",multiAccount:row.single!==true}},
    auth:{apiKey:{name:"Plugin-managed account",
-    resolve:async({credential})=>credential?.key==="plugin-owned"&&row.signedIn?{auth:{apiKey:"plugin-owned"}}:undefined,
+    resolve:async({credential})=>(extra||credential?.key==="plugin-owned")&&!!own()?{auth:{apiKey:"plugin-owned"}}:undefined,
     login:async interaction=>{
      const method=Number(await interaction.prompt({type:"select",message:"Sign-in method",options:row.methods.map((m,i)=>({id:String(i),label:m.label}))}));
      const m=row.methods[method];let result;
@@ -92,9 +100,9 @@ export async function createProviders(bridge,config,state,rows=undefined){
      }
      if(m.type==="api"){
       const key=m.keyless||m.keyAsked?"":await interaction.prompt({type:"secret",message:"API key"});
-      result=await bridge.call("apiKey",{provider:row.id,method,key,inputs},interaction.signal);
+      result=await bridge.call("apiKey",{provider:row.id,account,method,key,inputs},interaction.signal);
      }else{
-      const a=await bridge.call("authorize",{provider:row.id,method,inputs},interaction.signal);
+      const a=await bridge.call("authorize",{provider:row.id,account,method,inputs},interaction.signal);
       if(!a.ok)throw new Error(a.error||"Sign-in failed");
       if(a.url)interaction.notify({type:"auth_url",url:a.url,instructions:a.instructions});
       const code=a.method==="code"?await interaction.prompt({type:"manual_code",message:a.instructions||"Authorization code"}):undefined;
@@ -108,10 +116,10 @@ export async function createProviders(bridge,config,state,rows=undefined){
    refreshModels:async context=>{
     if(!context.allowNetwork)return;
     const next=(await bridge.call("providers",{},context.signal)).find(r=>r.id===row.id);
-    if(!next||next.fellBack)throw new Error(next?.listError||"Model discovery failed");
+    const nextAccount=next?.accounts?.find(a=>a.key===account);
+    if(!next||(nextAccount?.fellBack??(!extra&&next.fellBack)))throw new Error(nextAccount?.listError||next?.listError||"Model discovery failed");
     await context.publish({update:()=>{row=next}});
    },
    stream:stream(false),streamSimple:stream(true)
   };
- });
 }

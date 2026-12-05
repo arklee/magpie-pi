@@ -1,35 +1,48 @@
 // Account features of plugin providers: magpie's own `auth.usage` (plan, quota windows, resets, balance)
 // and `auth.checkin` (daily check-in) hooks, which OpenCode ignores. Shared by the Pi extension
 // (/magpie-account) and the embedding API (embed.mjs).
-//
-// Pi logout must not be bypassed by cached plugin credentials: the plugin host keeps its own sign-in
-// (plugin-auth.json) after Pi forgets the "plugin-owned" credential, so callers ask only for providers
-// Pi still has authentication for.
 
 const PREFIX="magpie-";
+const SLOT=/^[a-z0-9]{1,16}$/;
 
-/**
- * Usage and check-in for the host's provider rows (from initPlugins), addressed by Pi provider id.
- * Uses the account selected in config.accounts, else the provider's first sign-in, as requests do.
- */
+/** Base rows are always present; only valid extra host keys become Pi providers. */
+export function accountEntries(rows){
+ return rows.flatMap(row=>[{row,account:row.id},...(row.accounts||[])
+  .filter(a=>a.key.startsWith(row.id+"#")&&SLOT.test(a.key.slice(row.id.length+1)))
+  .map(a=>({row,account:a.key}))]);
+}
+
+export function providerTarget(rows,providerId){
+ const row=rows.find(r=>providerId===PREFIX+r.id||providerId.startsWith(PREFIX+r.id+"@"));
+ if(!row)throw new Error(`Unknown magpie provider: ${providerId}`);
+ const slot=providerId.slice((PREFIX+row.id).length+1);
+ const extra=providerId!==PREFIX+row.id;
+ if(extra&&!SLOT.test(slot))throw new Error("Invalid magpie account slot");
+ return {row,account:row.id+(extra?"#"+slot:"")};
+}
+
+/** Account hooks always target the provider's exact host key, ignoring legacy config.accounts. */
 export function accountFeatures(bridge,config,rows){
- const byId=new Map(rows.map(r=>[PREFIX+r.id,r]));
  const target=(providerId,feature)=>{
-  const row=byId.get(providerId);
-  if(!row)throw new Error(`Unknown magpie provider: ${providerId}`);
-  if(row[feature]!==true)throw new Error(`${row.name||row.id}'s plugin doesn't ${feature==="usage"?"report its usage":"check in"}`);
-  return {provider:row.id,account:config.accounts?.[row.id]};
+  const {row,account}=providerTarget(rows,providerId);
+  if(feature&&row[feature]!==true)throw new Error(`${row.name||row.id}'s plugin doesn't ${feature==="usage"?"report its usage":"check in"}`);
+  return {provider:row.id,account};
  };
  return {
-  accounts:()=>rows.map(r=>({providerId:PREFIX+r.id,name:r.name||r.id,usage:r.usage===true,checkin:r.checkin===true})),
+  accounts:()=>accountEntries(rows).map(({row:r,account})=>({providerId:PREFIX+account.replace("#","@"),name:r.name||r.id,usage:r.usage===true,checkin:r.checkin===true})),
   usage:async(providerId,{signal}={})=>bridge.call("usage",target(providerId,"usage"),signal),
   checkin:async(providerId,{signal}={})=>bridge.call("checkin",target(providerId,"checkin"),signal),
+  signOut:async(providerId)=>bridge.call("signOut",target(providerId)),
  };
 }
 
 /** The account features with no plugin host running. */
 export const noAccountFeatures={
+ multiAccount:true,
  accounts:()=>[],
+ listProviders:async()=>[],
+ accountProvider:()=>{throw new Error("The magpie plugin host is not running")},
+ signOut:async()=>{throw new Error("The magpie plugin host is not running")},
  usage:async()=>{throw new Error("The magpie plugin host is not running")},
  checkin:async()=>{throw new Error("The magpie plugin host is not running")},
 };
@@ -75,8 +88,8 @@ export async function accountMenu(features,ctx){
  if(!list.length){ctx.ui.notify("No signed-in magpie plugin provider reports usage or checks in. Sign in with /login first.","info");return}
  let account=list[0];
  if(list.length>1){
-  const name=await ctx.ui.select("Magpie account",list.map(a=>a.name));
-  account=list.find(a=>a.name===name);
+  const name=await ctx.ui.select("Magpie account",list.map(a=>`${a.name} (${a.providerId})`));
+  account=list.find(a=>`${a.name} (${a.providerId})`===name);
   if(!account)return;
  }
  if(account.usage){

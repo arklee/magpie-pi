@@ -37,7 +37,7 @@ pi
 - `MAGPIE_PI_STATE`：指定其他状态目录，需使用绝对路径。
 - `MAGPIE_PI_BUN`：指定 Bun 可执行文件，例如复用已安装的 Bun 而不再下载：`MAGPIE_PI_BUN=$(which bun)`（Bun 1.x，1.3.14 或更新）。
 - `MAGPIE_PI_BUN_MIRROR`：Bun 下载源，可选 `github`（默认）、`npmmirror`、`npmmirror-cdn`，或提供 `bun-v<版本>/<文件名>.zip` 的 HTTPS 基础地址。所有来源都按内置的 SHA-256 校验。
-- `/logout`：停用服务但不删除插件凭据；再次使用时执行 `/login`。
+- `/logout`：停用基础 provider，但不删除插件凭据；再次使用时执行 `/login`。额外账号 provider 以宿主凭据为准，嵌入方可用 `signOut(id)` 删除单个账号。
 
 ## 嵌入使用
 
@@ -46,7 +46,7 @@ pi
 ```js
 import {prepareBun, startMagpie, PluginManager} from "magpie-pi/embed";
 
-const magpie = await startMagpie(); // {providers, accounts, usage, checkin, errors, close}
+const magpie = await startMagpie(); // providers, account APIs, errors, close
 for (const provider of magpie.providers) modelRuntime.registerProvider(provider.id, provider);
 // 用 PluginManager 安装或卸载插件后，close() 再重新启动即可生效。
 await magpie.close();
@@ -60,6 +60,19 @@ const host = await startMagpie({bun, mirror});
 ```
 
 配置和插件问题通过 `errors` 返回，不会抛出异常。`startMagpie()` 会设置 `MAGPIE_PI_EMBEDDED=1`，因此即使用户同时把它装成了 Pi 包，扩展在该进程里也不会生效。登录走 Pi 的 `AuthInteraction` 协议，因此由宿主自己的登录界面驱动插件登录。
+
+每个宿主账号对应一个 Pi provider：`x` → `magpie-x`，`x#slot` → `magpie-x@slot`。基础 provider 需要 Pi 保存的登录标记及宿主中的准确账号 `x`；额外 provider 直接使用宿主凭据。旧的 `config.accounts` 选择不再生效。每个 provider 的 `magpie` 元数据包含 `{base, account, label, multiAccount}`；`multiAccount` 根据宿主的 `single` 字段判断，缺省为 true。
+
+```js
+const extra = magpie.accountProvider("magpie-x@work");
+modelRuntime.registerProvider(extra.id, extra);
+// 使用宿主的 AuthInteraction 界面，为 extra.id 执行 Pi 登录。
+const current = await magpie.listProviders();
+// 注册 current 中的 provider，并移除已不在列表中的注册项。
+await magpie.signOut("magpie-x@work"); // 只删除宿主账号 x#work
+```
+
+返回值包含 `multiAccount: true`。`accountProvider(id)` 接受已有或新账号槽位（`[a-z0-9]{1,16}`），拒绝未知基础 provider 和单账号插件。`accounts()` 返回基础及额外 provider 的 id、名称及 usage/checkin 能力；`usage(id)`、`checkin(id)` 定向到该准确账号。`providers` 是启动时快照；登录或退出后调用 `listProviders()` 获取新定义并同步注册。无宿主时列表为空，账号创建和退出操作会抛出错误。
 
 ## 许可证
 
